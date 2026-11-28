@@ -14,6 +14,7 @@ protocol = "nec"
   [protocols.scancodes]
   # ── Navigation ───────────────────────────────────────────────────────────
   0x5312 = "KEY_POWER"
+  0x5348 = "KEY_EJECTCD"
   0x5310 = "KEY_HOME"
   0x530f = "KEY_BACK"
   0x530c = "KEY_MENU"
@@ -64,18 +65,7 @@ protocol = "nec"
   # 0x???? = "KEY_WWW"
   # 0x???? = "KEY_REFRESH"
 
-  # ── Zahlen (FN + Taste) ───────────────────────────────────────────────────────────────
-  # FN-Taste: 0x5378 (Modifier, kein Key-Mapping)
-  0x5365 = "KEY_0"
-  0x531b = "KEY_1"
-  0x5308 = "KEY_2"
-  0x5300 = "KEY_3"
-  0x5302 = "KEY_4"
-  0x5360 = "KEY_5"
-  0x5361 = "KEY_6"
-  0x5362 = "KEY_7"
-  0x5363 = "KEY_8"
-  0x5364 = "KEY_9"
+  # Q-P (0x531b,08,00,02,60-65) verarbeitet iomega_keyd; Ziffern = Alt + Taste
 
   # ── Alphabet ─────────────────────────────────────────────────────────────
   # 0x???? = "KEY_A"

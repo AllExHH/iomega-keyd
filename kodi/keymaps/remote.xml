@@ -1,0 +1,9 @@
+<keymap>
+    <global>
+        <remote>
+            <blue>ActivateWindow(Settings)</blue>
+            <green>RunScript(script.globalsearch)</green>
+            <eject>ActivateWindow(fullscreenvideo)</eject>
+        </remote>
+    </global>
+</keymap>

@@ -1,0 +1,6 @@
+<lircmap>
+    <remote device="devinput">
+        <blue>KEY_SETUP</blue>
+        <green>KEY_SEARCH</green>
+    </remote>
+</lircmap>

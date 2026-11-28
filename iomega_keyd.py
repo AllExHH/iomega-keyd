@@ -11,9 +11,10 @@ Bildet das Verhalten der Original-Firmware nach (aus dmaosd ausgelesen):
   - Fn + Space -> æ, Fn + Symbol -> ø, Fn + Punkt -> ö, Symbol + Punkt -> ,
   - Optional: Steuerscheibe als 16-Wege-Mauszeiger (wie im Original-Browser).
 
-Liest die Scancodes direkt vom IR-Eingabegeraet (EV_MSC/MSC_SCAN), daher muessen
-Buchstaben NICHT in der ir-keytable-Keymap stehen. Alle anderen Tasten werden
-unveraendert an Kodi weitergereicht. Benoetigt nur Python 3, keine Zusatzpakete.
+Liest die Scancodes ueber /dev/lirc0 und belegt das Eingabegeraet nicht. Alle
+anderen Tasten laufen wie bisher ueber Keymap und eventlircd. Buchstabencodes
+duerfen deshalb NICHT in der ir-keytable-Keymap stehen (sonst doppelt belegt).
+Benoetigt nur Python 3, keine Zusatzpakete.
 
 Aufruf:
   iomega_keyd.py            Dienst starten
@@ -45,7 +46,6 @@ KEY_MAX = 0x2FF
 EVENT_FMT = "@llHHi"                      # struct input_event (32/64 Bit passend)
 EVENT_SIZE = struct.calcsize(EVENT_FMT)
 
-EVIOCGRAB = 0x40044590
 UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT = 0x40045564, 0x40045565, 0x40045566
 UI_DEV_CREATE, UI_DEV_DESTROY = 0x5501, 0x5502
 
@@ -291,10 +291,6 @@ class Output:
         self.mouse = UInput("iomega-keyd mouse", keys=(BTN_LEFT, BTN_LEFT + 1),
                             rels=(REL_X, REL_Y))
 
-    def forward_key(self, code, value):
-        self.kbd.emit(EV_KEY, code, value)
-        self.kbd.syn()
-
     def tap(self, code, shift=False, altgr=False):
         mods = ([K["LEFTSHIFT"]] if shift else []) + ([K["RIGHTALT"]] if altgr else [])
         for m in mods:
@@ -351,63 +347,49 @@ def log(msg):
     print(time.strftime("%H:%M:%S"), msg, flush=True)
 
 
-def find_rc_device(cfg):
-    if cfg.get("device"):
-        return cfg["device"]
-    for path in sorted(glob.glob("/sys/class/rc/rc*/input*/event*")):
-        return "/dev/input/" + os.path.basename(path)
-    return None
+LIRC_SET_REC_MODE = 0x40046912
+LIRC_MODE_SCANCODE = 8
+LIRC_FMT = "=QHHIQ"          # struct lirc_scancode: timestamp, flags, proto, keycode, scancode
+LIRC_SIZE = struct.calcsize(LIRC_FMT)
 
 
-def open_rc(cfg, grab=True, wait=True):
-    while True:
-        dev = find_rc_device(cfg)
-        if dev and os.path.exists(dev):
-            fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
-            if grab:
-                try:
-                    fcntl.ioctl(fd, EVIOCGRAB, 1)
-                except OSError:
-                    os.close(fd)
-                    sys.exit("Geraet %s ist belegt - laeuft iomega_keyd schon? "
-                             "(killall python3 bzw. Autostart pruefen)" % dev)
-            log("IR-Geraet: %s" % dev)
-            return fd
+def open_lirc(cfg, wait=True):
+    """Oeffnet das LIRC-Geraet im Scancode-Modus. Belegt das Eingabegeraet nicht,
+    eventlircd und die Keymap bleiben unveraendert in Betrieb."""
+    dev = cfg.get("lirc_device") or "/dev/lirc0"
+    while not os.path.exists(dev):
         if not wait:
-            sys.exit("Kein IR-Eingabegeraet unter /sys/class/rc gefunden.")
+            sys.exit("Kein LIRC-Geraet: %s" % dev)
         time.sleep(2)
+    fd = os.open(dev, os.O_RDONLY | os.O_NONBLOCK)
+    fcntl.ioctl(fd, LIRC_SET_REC_MODE, struct.pack("I", LIRC_MODE_SCANCODE))
+    log("LIRC-Geraet: %s" % dev)
+    return fd
 
 
-def read_frames(fd):
-    """Liefert pro SYN_REPORT eine Liste von (type, code, value)."""
-    frame = []
-    while True:
-        select.select([fd], [], [])
-        try:
-            data = os.read(fd, EVENT_SIZE * 64)
-        except BlockingIOError:
-            continue
-        for off in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
-            _, _, t, c, v = struct.unpack_from(EVENT_FMT, data, off)
-            if t == EV_SYN and c == SYN_REPORT:
-                yield frame
-                frame = []
-            else:
-                frame.append((t, c, v))
+def read_scancodes(fd, timeout=None):
+    """Wartet auf Daten und liefert die enthaltenen Scancodes (bei Timeout leer)."""
+    if not select.select([fd], [], [], timeout)[0]:
+        return []
+    try:
+        data = os.read(fd, LIRC_SIZE * 64)
+    except BlockingIOError:
+        return []
+    return [struct.unpack_from(LIRC_FMT, data, off)[4]
+            for off in range(0, len(data) - LIRC_SIZE + 1, LIRC_SIZE)]
 
 
 # ------------------------------------------------------------------- Modi
 def run_daemon(cfg):
     tr = Translator(cfg)
+    if tr.sc_mouse_toggle is not None or tr.mouse_on:
+        log("Hinweis: Im Mausmodus wirken belegte Tasten der Steuerscheibe "
+            "zusaetzlich ueber die Keymap.")
     out = Output(cfg)
-    fd = open_rc(cfg)
-    suppressed = set()   # Keycodes, deren Druck verbraucht wurde (Loslassen auch schlucken)
+    fd = open_lirc(cfg)
 
     def stop(*_):
-        try:
-            fcntl.ioctl(fd, EVIOCGRAB, 0)
-        except OSError:
-            pass
+        os.close(fd)
         out.close()
         sys.exit(0)
 
@@ -416,32 +398,20 @@ def run_daemon(cfg):
     log("laeuft (Layout %s, %d Buchstaben konfiguriert)"
         % (cfg.get("layout", "de"), len(tr.letters)))
 
-    for frame in read_frames(fd):
-        scans = [v & 0xFFFFFFFF for t, c, v in frame if t == EV_MSC and c == MSC_SCAN]
-        consumed, actions = (False, [])
-        if scans:
-            consumed, actions = tr.on_scan(scans[-1], time.monotonic())
-        for t, c, v in frame:
-            if t != EV_KEY:
-                continue
-            if consumed and v in (1, 2):
-                suppressed.add(c)
-            elif c in suppressed:
-                if v == 0:
-                    suppressed.discard(c)
-            else:
-                out.forward_key(c, v)
-        for a in actions:
-            out.run(a)
+    while True:
+        for sc in read_scancodes(fd):
+            # Nicht verbrauchte Tasten verarbeitet eventlircd ueber die Keymap.
+            _, actions = tr.on_scan(sc, time.monotonic())
+            for a in actions:
+                out.run(a)
 
 
 def run_monitor(cfg):
-    fd = open_rc(cfg, grab=False, wait=False)
+    fd = open_lirc(cfg, wait=False)
     log("Tasten druecken, Strg+C beendet.")
-    for frame in read_frames(fd):
-        for t, c, v in frame:
-            if t == EV_MSC and c == MSC_SCAN:
-                print("scancode 0x%04x" % (v & 0xFFFFFFFF), flush=True)
+    while True:
+        for sc in read_scancodes(fd):
+            print("scancode 0x%04x" % sc, flush=True)
 
 
 LEARN_ORDER = (list("qwertyuiopasdfghjklzxcvbnm")
@@ -449,7 +419,7 @@ LEARN_ORDER = (list("qwertyuiopasdfghjklzxcvbnm")
 
 
 def run_learn(cfg):
-    fd = open_rc(cfg, grab=True, wait=False)
+    fd = open_lirc(cfg, wait=False)
     print("Jede Taste EINMAL kurz druecken (ohne Fn/Shift davor).")
     print("10 s ohne Druck = Taste ueberspringen. Strg+C = abbrechen und speichern.\n")
     found = {}
@@ -461,15 +431,8 @@ def run_learn(cfg):
             deadline = time.monotonic() + 10
             got = None
             while got is None and time.monotonic() < deadline:
-                r, _, _ = select.select([fd], [], [], 0.2)
-                if not r:
-                    continue
-                data = os.read(fd, EVENT_SIZE * 64)
-                for off in range(0, len(data) - EVENT_SIZE + 1, EVENT_SIZE):
-                    _, _, t, c, v = struct.unpack_from(EVENT_FMT, data, off)
-                    if t != EV_MSC or c != MSC_SCAN:
-                        continue
-                    sc, now = v & 0xFFFFFFFF, time.monotonic()
+                for sc in read_scancodes(fd, 0.2):
+                    now = time.monotonic()
                     fresh = not (sc == last_sc and now - last_t < 0.6)
                     last_sc, last_t = sc, now
                     if fresh and got is None:
@@ -484,7 +447,7 @@ def run_learn(cfg):
     except KeyboardInterrupt:
         print("\nabgebrochen")
     finally:
-        fcntl.ioctl(fd, EVIOCGRAB, 0)
+        os.close(fd)
 
     for name, sc in found.items():
         hx = "0x%04x" % sc

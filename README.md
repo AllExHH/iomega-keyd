@@ -6,13 +6,15 @@ Macht die Fernbedienung des **Iomega ScreenPlay TV Link DX** (Modell 35045, NEC-
 Adresse `0x53`) unter **CoreELEC/Kodi** voll nutzbar – inklusive der QWERTY-Tastatur auf
 der Rückseite und der Steuerscheibe als Mauszeiger.
 
-Getestet mit CoreELEC 21 auf einem Odroid N2+ (Hardware-IR-Empfänger).
+Die Keymap entstand unter CoreELEC 21, der aktuelle Stand läuft unter CoreELEC 22 (Nightly 20261127)
+auf einem Odroid N2+ (Hardware-IR-Empfänger).
 
 ## Inhalt
 
 | Datei | Zweck |
 |---|---|
-| `keymaps/iomega_screenplay.toml` | Keymap für `ir-keytable`: Navigation, Wiedergabe, Lautstärke, Ziffern |
+| `keymaps/iomega_screenplay.toml` | Keymap für `ir-keytable`: Navigation, Wiedergabe, Lautstärke, Suche, Auswerfen |
+| `kodi/Lircmap.xml`, `kodi/keymaps/remote.xml` | Kodi-Belegung für Setup, Suche und Auswerfen |
 | `iomega_keyd.py` | Dienst für die QWERTY-Tastatur (Fn/Alt/Symbol/Shift/Caps) und den Mausmodus |
 | `iomega_keyd.json` | Konfiguration: angelernte Scancodes, Tastaturlayout, Maus |
 | `autostart.sh` | Zeile für `/storage/.config/autostart.sh` |
@@ -39,6 +41,23 @@ Dauerhaft laden: in `/storage/.config/rc_maps.cfg` die Zeile
 
 eintragen und neu starten.
 
+### Setup-, Such- und Auswerfen-Taste in Kodi
+
+| Taste | Aktion | Weg |
+|---|---|---|
+| Setup | Einstellungen | `KEY_SETUP` → `blue` |
+| Suche | Add-on *Global Search* | `KEY_SEARCH` → `green` |
+| Auswerfen | zurück zum Vollbild-Video | `KEY_EJECTCD` → `eject` (ersetzt `EjectTray()`) |
+
+Kodi akzeptiert in `remote.xml` nur bekannte Tastennamen. Deshalb werden die Farbtasten
+`blue` und `green` genutzt, die diese Fernbedienung nicht hat.
+
+1. *Global Search* (`script.globalsearch`) in Kodi aus dem Repository installieren.
+2. `kodi/Lircmap.xml` nach `/storage/.kodi/userdata/` und `kodi/keymaps/remote.xml` nach
+   `/storage/.kodi/userdata/keymaps/` kopieren. Vorhandene Dateien nicht überschreiben,
+   sondern die Einträge ergänzen.
+3. Kodi neu starten: `systemctl restart kodi`
+
 ## 2. QWERTY-Tastatur (iomega-keyd)
 
 Der Dienst bildet die Tastatur-Logik der Original-Firmware nach:
@@ -55,22 +74,28 @@ Fn, Alt, Symbol und Shift drückt man **nacheinander**: erst die Sondertaste, da
 Zeichentaste. Sie gelten nur für ein Zeichen. Sonderfälle: Fn+Space = æ, Fn+Symbol = ø,
 Fn+Punkt = ö, Symbol+Punkt = Komma.
 
-Der Dienst liest die Scancodes direkt vom IR-Gerät. Alles, was er nicht selbst braucht
-(Pfeile, Play, Lautstärke …), reicht er unverändert weiter. Die Keymap aus Schritt 1
-bleibt also in Gebrauch. Er braucht nur Python 3 und keine Zusatzpakete.
+Der Dienst liest die Scancodes über `/dev/lirc0` und belegt das Eingabegerät nicht.
+(Exklusiv belegen geht unter CoreELEC nicht, weil `eventlircd` das Gerät hält.) Alle übrigen
+Tasten (Pfeile, Play, Lautstärke …) laufen wie bisher über die Keymap aus Schritt 1 und
+`eventlircd`. Codes, die der Dienst verarbeitet, dürfen deshalb nicht in der toml stehen.
+Er braucht nur Python 3 und keine Zusatzpakete.
+
+In `iomega_keyd.json` sind alle Tasten bereits angelernt. Die früher als `KEY_1` … `KEY_0`
+belegten Codes sind in Wahrheit die Tasten Q bis P. Ziffern gibt es mit **Alt** + Q bis P.
 
 ### Installation
 
 1. Den Repo-Ordner per SMB/SSH nach `/storage/.config/iomega-keyd/` kopieren.
-2. **Tasten anlernen** (Kodi darf laufen, der Dienst noch nicht):
+2. **Optional: Tasten neu anlernen** (Dienst vorher beenden):
    ```bash
    python3 /storage/.config/iomega-keyd/iomega_keyd.py --learn
    ```
    Jede angezeigte Taste einmal kurz drücken. 10 s ohne Druck überspringt die Taste.
    Das Ergebnis wird in `iomega_keyd.json` gespeichert.
-3. In Kodi das Tastaturlayout prüfen (*Einstellungen → System → Eingabe →
-   Tastaturlayout*) und in `iomega_keyd.json` unter `"layout"` gleich setzen
-   (`"de"` oder `"us"`).
+3. `"layout"` in `iomega_keyd.json` muss zu dem Layout passen, mit dem Kodi physische
+   Tastaturen liest. Auf der Testbox ist das `"us"`. Sind y/z vertauscht oder kommt bei
+   Symbol + W nur `q` statt `@`, passt das Layout nicht. Mit `"us"` werden Akzentbuchstaben
+   ohne Akzent getippt (à → a).
 4. Testen:
    ```bash
    python3 /storage/.config/iomega-keyd/iomega_keyd.py
@@ -87,12 +112,16 @@ Die linke Steuerscheibe sendet 16 Richtungen. Im Mausmodus wird sie zum Mauszeig
 `"mouse" → "toggle"` den Scancode einer Taste eintragen, die zwischen Maus und normaler
 Bedienung umschalten soll. `"start_enabled": true` startet direkt im Mausmodus.
 
+**Einschränkung:** Der Mausmodus ist ab Werk aus und mit dem LIRC-Eingang nicht an der
+Hardware getestet. Der Dienst kann Tasten nicht abfangen, daher wirken belegte Tasten der
+Steuerscheibe (Play, Stop, Spulen, OK) zusätzlich über die Keymap.
+
 ### Konfiguration (`iomega_keyd.json`)
 
 | Schlüssel | Bedeutung |
 |---|---|
 | `layout` | `de` (QWERTZ) oder `us` – muss zu Kodi passen |
-| `device` | IR-Gerät, z. B. `/dev/input/event3`; `null` = automatisch suchen |
+| `lirc_device` | LIRC-Gerät; `null` = `/dev/lirc0` |
 | `repeat_window_ms` | Wiederholungen innerhalb dieser Zeit gelten als „gehalten“ |
 | `fallback_strip_accents` | Zeichen, die das Layout nicht kennt, ohne Akzent tippen (à → a) |
 | `letters` / `keys` / `modifiers` | Scancodes (werden von `--learn` gefüllt) |
@@ -100,12 +129,11 @@ Bedienung umschalten soll. `"start_enabled": true` startet direkt im Mausmodus.
 
 ## Hinweise
 
-- Stehen beim Anlernen Codes, die in der toml schon als `KEY_1` … belegt sind, diese
-  Zeilen aus der toml entfernen. Sonst sind sie doppelt belegt. Der Dienst fängt das
-  zwar ab, ohne Doppelbelegung ist es aber sauberer.
+- Findet das Anlernen Codes, die schon in der toml stehen, diese Zeilen aus der toml
+  entfernen. Sonst werden sie doppelt ausgelöst.
 - Im Layout `de` fehlen ` und ^ (Tottasten).
-- Fehlermeldung „Gerät ist belegt“: Der Dienst läuft schon (`killall python3` bzw.
-  Autostart prüfen).
+- Wird jedes Zeichen doppelt getippt, läuft der Dienst zweimal
+  (`pgrep -af iomega_keyd` bzw. Autostart prüfen).
 
 ## Tests
 

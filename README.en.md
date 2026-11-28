@@ -6,13 +6,15 @@ Makes the remote control of the **Iomega ScreenPlay TV Link DX** (model 35045, N
 protocol, address `0x53`) fully usable on **CoreELEC/Kodi**, including the QWERTY keyboard
 on the back and the control disc as a mouse pointer.
 
-Tested with CoreELEC 21 on an Odroid N2+ (hardware IR receiver).
+The keymap was created on CoreELEC 21; the current version runs on CoreELEC 22 (nightly 20261127)
+on an Odroid N2+ (hardware IR receiver).
 
 ## Contents
 
 | File | Purpose |
 |---|---|
-| `keymaps/iomega_screenplay.toml` | Keymap for `ir-keytable`: navigation, playback, volume, digits |
+| `keymaps/iomega_screenplay.toml` | Keymap for `ir-keytable`: navigation, playback, volume, search, eject |
+| `kodi/Lircmap.xml`, `kodi/keymaps/remote.xml` | Kodi mapping for Setup, Search and Eject |
 | `iomega_keyd.py` | Service for the QWERTY keyboard (Fn/Alt/Symbol/Shift/Caps) and mouse mode |
 | `iomega_keyd.json` | Configuration: learned scancodes, keyboard layout, mouse |
 | `autostart.sh` | Line for `/storage/.config/autostart.sh` |
@@ -39,6 +41,22 @@ To load it permanently, add this line to `/storage/.config/rc_maps.cfg`:
 
 and reboot.
 
+### Setup, Search and Eject keys in Kodi
+
+| Key | Action | Path |
+|---|---|---|
+| Setup | Settings | `KEY_SETUP` → `blue` |
+| Search | *Global Search* add-on | `KEY_SEARCH` → `green` |
+| Eject | back to fullscreen video | `KEY_EJECTCD` → `eject` (replaces `EjectTray()`) |
+
+Kodi only accepts known button names in `remote.xml`, so the color buttons `blue` and
+`green`, which this remote doesn't have, are used.
+
+1. Install *Global Search* (`script.globalsearch`) from the Kodi repository.
+2. Copy `kodi/Lircmap.xml` to `/storage/.kodi/userdata/` and `kodi/keymaps/remote.xml` to
+   `/storage/.kodi/userdata/keymaps/`. Don't overwrite existing files, merge the entries.
+3. Restart Kodi: `systemctl restart kodi`
+
 ## 2. QWERTY keyboard (iomega-keyd)
 
 The service reproduces the keyboard logic of the original firmware:
@@ -55,21 +73,26 @@ Fn, Alt, Symbol and Shift are pressed **one after the other**: first the modifie
 then the character key. They apply to one character only. Special cases:
 Fn+Space = æ, Fn+Symbol = ø, Fn+Dot = ö, Symbol+Dot = comma.
 
-The service reads scancodes directly from the IR device. Everything it doesn't need
-itself (arrows, play, volume …) is passed through to Kodi unchanged, so the keymap from
-step 1 stays in use. It only needs Python 3, no extra packages.
+The service reads scancodes from `/dev/lirc0` and does not grab the input device.
+(Grabbing doesn't work on CoreELEC because `eventlircd` holds the device.) All other keys
+(arrows, play, volume …) keep going through the keymap from step 1 and `eventlircd`, so codes
+handled by the service must not be listed in the toml. It only needs Python 3, no extra packages.
+
+All keys are already learned in `iomega_keyd.json`. The codes formerly mapped as `KEY_1` …
+`KEY_0` are actually the keys Q to P. Type digits with **Alt** + Q to P.
 
 ### Installation
 
 1. Copy the repo folder to `/storage/.config/iomega-keyd/` via SMB/SSH.
-2. **Learn the keys** (Kodi may be running, the service not yet):
+2. **Optional: learn the keys again** (stop the service first):
    ```bash
    python3 /storage/.config/iomega-keyd/iomega_keyd.py --learn
    ```
    Press each key shown once, briefly. 10 s without a press skips the key.
    The result is saved to `iomega_keyd.json`.
-3. Check the keyboard layout in Kodi (*Settings → System → Input → Keyboard layout*)
-   and set the same value under `"layout"` in `iomega_keyd.json` (`"de"` or `"us"`).
+3. `"layout"` in `iomega_keyd.json` must match the layout Kodi uses for physical keyboards.
+   On the test box that is `"us"`. If y/z are swapped, or Symbol + W gives `q` instead of `@`,
+   the layout is wrong. With `"us"`, accented letters are typed without the accent (à → a).
 4. Test:
    ```bash
    python3 /storage/.config/iomega-keyd/iomega_keyd.py
@@ -86,12 +109,16 @@ The left control disc sends 16 directions. In mouse mode it moves a mouse pointe
 toggle between mouse and normal control under `"mouse" → "toggle"` in `iomega_keyd.json`.
 `"start_enabled": true` starts directly in mouse mode.
 
+**Limitation:** mouse mode is off by default and has not been tested on hardware with the LIRC
+input. The service cannot suppress keys, so mapped disc keys (play, stop, seek, OK) also act
+through the keymap.
+
 ### Configuration (`iomega_keyd.json`)
 
 | Key | Meaning |
 |---|---|
 | `layout` | `de` (QWERTZ) or `us` – must match Kodi |
-| `device` | IR device, e.g. `/dev/input/event3`; `null` = find automatically |
+| `lirc_device` | LIRC device; `null` = `/dev/lirc0` |
 | `repeat_window_ms` | repeats within this time count as "held" |
 | `fallback_strip_accents` | type characters the layout doesn't know without accent (à → a) |
 | `letters` / `keys` / `modifiers` | scancodes (filled in by `--learn`) |
@@ -99,12 +126,11 @@ toggle between mouse and normal control under `"mouse" → "toggle"` in `iomega_
 
 ## Notes
 
-- If learning finds codes that are already mapped as `KEY_1` … in the toml, remove those
-  lines from the toml. Otherwise they are mapped twice. The service handles that, but it
-  is cleaner without the duplicates.
+- If learning finds codes that are already listed in the toml, remove those lines from the
+  toml. Otherwise they trigger twice.
 - The `de` layout lacks ` and ^ (dead keys).
-- Error "device is busy": the service is already running (`killall python3` or check
-  the autostart).
+- If every character is typed twice, the service is running twice
+  (check with `pgrep -af iomega_keyd` and check the autostart).
 
 ## Tests
 
