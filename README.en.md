@@ -132,7 +132,7 @@ through the keymap.
 - If every character is typed twice, the service is running twice
   (check with `pgrep -af iomega_keyd` and check the autostart).
 
-## Tests
+## ODROID-N2+: button, LED, fan## Tests
 
 ```bash
 python3 tests/test_keyd.py

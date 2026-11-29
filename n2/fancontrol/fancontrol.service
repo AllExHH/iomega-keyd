@@ -1,0 +1,11 @@
+[Unit]
+Description=Temperaturabhaengige Luefterregelung
+
+[Service]
+ExecStart=/usr/bin/python3 -u /storage/.config/fancontrol/fancontrol.py
+ExecStopPost=/bin/sh -c 'echo 3 > /sys/class/thermal/cooling_device0/cur_state'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

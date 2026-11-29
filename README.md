@@ -135,7 +135,7 @@ Steuerscheibe (Play, Stop, Spulen, OK) zusätzlich über die Keymap.
 - Wird jedes Zeichen doppelt getippt, läuft der Dienst zweimal
   (`pgrep -af iomega_keyd` bzw. Autostart prüfen).
 
-## Tests
+## ODROID-N2+: Taster, LED, Lüfter## Tests
 
 ```bash
 python3 tests/test_keyd.py
